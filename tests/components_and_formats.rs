@@ -1,13 +1,13 @@
 mod common;
 
-use common::run_git_checked;
+use common::{EMPTY_BLOB_OID, EMPTY_TREE_OID, normalize_index, run_git_checked};
 use flate2::read::ZlibDecoder;
 use rit::prelude::*;
 use rit::repository::database::Database;
-use std::assert_matches;
 use std::fs;
 use std::io::{ErrorKind, Read, Write};
 use std::os::unix::fs::PermissionsExt;
+use std::path::PathBuf;
 use std::sync::{Arc, Barrier};
 use std::thread;
 use tempdir::TempDir;
@@ -22,29 +22,28 @@ fn oid_hex_encode_decode_roundtrip_and_invalid_inputs() {
     let oid = ObjectId::try_from(hex).expect("valid lowercase 40-char hex should decode");
     assert_eq!(oid.to_string(), hex);
 
-    // Uppercase hex should decode to the same bytes and re-encode lowercase.
+    // Uppercase hex decodes to the same bytes and displays as lowercase.
     let upper = hex.to_ascii_uppercase();
     let oid_upper =
         ObjectId::try_from(upper.as_str()).expect("valid uppercase 40-char hex should decode");
     assert_eq!(oid_upper, oid);
 
-    // Invalid lengths and characters must return Err (never panic).
+    // Invalid lengths, non-hex ASCII, and 40-byte multi-byte UTF-8 strings must return Err.
     let invalid_cases = [
         "".to_string(),
         "0".repeat(39),
         "0".repeat(41),
         format!("{}g", "0".repeat(39)),
         format!("{} ", "0".repeat(39)),
-        // 20 two-byte UTF-8 characters == 40 bytes, 20 chars: must return Err, not panic!
+        // 20 two-byte UTF-8 chars == 40 bytes, 20 chars: must return Err, not panic.
         "é".repeat(20),
-        // U+0130 ('İ') has low byte 0x30 ('0') and 2 UTF-8 bytes (40 bytes total):
-        // must return Err rather than truncating char->u8 and panicking on slice length!
+        // U+0130 ('İ') has low byte 0x30 ('0') and 2 UTF-8 bytes (40 bytes total).
         "\u{0130}".repeat(20),
     ];
     for bad in &invalid_cases {
         assert!(
             ObjectId::try_from(bad.as_str()).is_err(),
-            "decode_str_to_oid should reject {:?}",
+            "ObjectId::try_from should reject {:?}",
             bad
         );
     }
@@ -57,34 +56,25 @@ fn oid_hex_encode_decode_roundtrip_and_invalid_inputs() {
 #[test]
 fn blob_object_raw_matches_git_format_and_roundtrips_binary_with_nulls() {
     // 1. Canonical empty blob
-    let empty_obj: Object = Blob::new(vec![]).into();
-    let empty_raw = ObjectRaw::from(empty_obj);
+    let empty_raw = ObjectRaw::from(Object::from(Blob::new(vec![])));
     assert_eq!(empty_raw.data, b"blob 0\0");
-    assert_eq!(
-        // String::from(&hash(&empty_raw.data)),
-        hash(empty_raw.data).to_string(),
-        "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391",
-    );
+    assert_eq!(hash(&empty_raw.data).to_string(), EMPTY_BLOB_OID);
 
     // 2. Canonical "hello\n" blob
-    let hello_obj: Object = Blob::new(b"hello\n".to_vec()).into();
-    let hello_raw = ObjectRaw::from(hello_obj);
+    let hello_raw = ObjectRaw::from(Object::from(Blob::new(b"hello\n".to_vec())));
     assert_eq!(hello_raw.data, b"blob 6\0hello\n");
     assert_eq!(
-        // String::from(&hash(&hello_raw.data)),
-        hash(hello_raw.data).to_string(),
+        hash(&hello_raw.data).to_string(),
         "ce013625030ba8dba906f756967f9e9ca394464a"
     );
 
-    // 3. Binary blob containing embedded NUL bytes must roundtrip cleanly through ObjectRaw::parse
+    // 3. Binary blob containing embedded NUL bytes must roundtrip cleanly.
     let payload = b"ab\0cd\0ef".to_vec();
-    let bin_obj: Object = Blob::new(payload.clone()).into();
-    let bin_raw = ObjectRaw::from(bin_obj);
+    let bin_raw = ObjectRaw::from(Object::from(Blob::new(payload.clone())));
     assert_eq!(bin_raw.data, b"blob 8\0ab\0cd\0ef");
 
-    //let parsed = bin_raw.parse().expect("ObjectRaw::parse should succeed");
-    let parsed = Object::try_from(bin_raw).expect("Parsing should succeed on valid raw object");
-    assert_matches!(parsed.kind, ObjectKind::Blob);
+    let parsed = Object::try_from(bin_raw).expect("valid raw object should parse");
+    assert!(matches!(parsed.kind, ObjectKind::Blob));
     assert_eq!(parsed.size, payload.len() as u32);
     assert_eq!(parsed.data, payload);
 }
@@ -103,8 +93,7 @@ fn object_raw_parse_rejects_malformed_objects() {
         let obj_raw = ObjectRaw::new(raw.to_vec());
         assert!(
             Object::try_from(obj_raw).is_err(),
-            //obj_raw.parse().is_err(),
-            "ObjectRaw::parse should reject malformed input {:?}",
+            "Object::try_from should reject malformed input {:?}",
             String::from_utf8_lossy(raw)
         );
     }
@@ -112,17 +101,12 @@ fn object_raw_parse_rejects_malformed_objects() {
 
 #[test]
 fn tree_object_format_matches_git_octal_modes_and_sorting() {
-    // 1. Empty tree -> well-known Git empty tree OID
-    let empty_tree: Object = Tree::new(vec![]).into();
-    let empty_raw = ObjectRaw::from(empty_tree);
+    // 1. Empty tree -> canonical empty tree OID
+    let empty_raw = ObjectRaw::from(Object::from(Tree::new(vec![])));
     assert_eq!(empty_raw.data, b"tree 0\0");
-    assert_eq!(
-        // String::from(&hash(&empty_raw.data)),
-        hash(empty_raw.data).to_string(),
-        "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
-    );
+    assert_eq!(hash(&empty_raw.data).to_string(), EMPTY_TREE_OID);
 
-    // 2. Non-empty tree: verify octal modes (`40000`, `100644`, `100755`) and Git directory sort order
+    // 2. Non-empty tree: octal modes (`40000`, `100644`, `100755`) and trailing-slash dir sort
     let oid_a = [0x11u8; 20];
     let oid_b = [0x22u8; 20];
     let oid_c = [0x33u8; 20];
@@ -145,8 +129,7 @@ fn tree_object_format_matches_git_octal_modes_and_sorting() {
     let mut expected_raw = format!("tree {}\0", expected_body.len()).into_bytes();
     expected_raw.extend_from_slice(&expected_body);
 
-    let actual_raw = ObjectRaw::from(tree);
-    assert_eq!(actual_raw.data, expected_raw);
+    assert_eq!(ObjectRaw::from(tree).data, expected_raw);
 }
 
 #[test]
@@ -157,7 +140,6 @@ fn database_store_uses_2_38_git_layout_and_is_idempotent() {
     let oid1 = db
         .store(Blob::new(b"hello\n".to_vec()).into())
         .expect("first store should succeed");
-    // let hex = <String as From<&ObjectId>>::from(&oid1);
     let hex = oid1.to_string();
     assert_eq!(hex, "ce013625030ba8dba906f756967f9e9ca394464a");
 
@@ -172,14 +154,13 @@ fn database_store_uses_2_38_git_layout_and_is_idempotent() {
         "No leftover .lock file should remain after Database::store"
     );
 
-    // Decompress stored file and verify exact raw bytes
     let compressed = fs::read(&expected_path).unwrap();
     let mut decoder = ZlibDecoder::new(compressed.as_slice());
     let mut raw = Vec::new();
     decoder.read_to_end(&mut raw).unwrap();
     assert_eq!(raw, b"blob 6\0hello\n");
 
-    // Storing the identical object a second time must succeed idempotently.
+    // Storing the identical object again must succeed idempotently.
     let oid2 = db
         .store(Blob::new(b"hello\n".to_vec()).into())
         .expect("storing an already-existing object must be idempotent");
@@ -196,7 +177,6 @@ fn index_parse_accepts_real_git_index_and_roundtrips() {
     let root = dir.path();
 
     run_git_checked(root, &["init", "-b", "main"], &[]);
-    // Files covering different mod-8 path lengths, subdirectories, and executable mode
     fs::write(root.join("a"), "1").unwrap();
     fs::write(root.join("ab"), "2").unwrap();
     fs::write(root.join("abc"), "3").unwrap();
@@ -204,7 +184,6 @@ fn index_parse_accepts_real_git_index_and_roundtrips() {
     let exe = root.join("sub/run.sh");
     fs::write(&exe, "#!/bin/sh\n").unwrap();
     fs::set_permissions(&exe, fs::Permissions::from_mode(0o755)).unwrap();
-
     run_git_checked(root, &["add", "-A"], &[]);
 
     let git_index_bytes = fs::read(root.join(REPOSITORY).join(INDEX)).unwrap();
@@ -220,15 +199,11 @@ fn index_parse_accepts_real_git_index_and_roundtrips() {
     assert_eq!(*parsed.entries()[0].mode(), 0o100644);
     assert_eq!(*parsed.entries()[3].mode(), 0o100755);
 
-    // Roundtrip: construct a new Index from parsed entries, serialize, and parse back.
-    let rebuilt = Index::new(parsed.entries().clone());
-    let serialized: Vec<u8> = rebuilt.into();
+    // Roundtrip through rit's serializer and parser.
+    let serialized: Vec<u8> = Index::new(parsed.entries().clone()).into();
     let reparsed = Index::parse(&serialized)
         .expect("Index serialized by rit should be parseable by Index::parse");
-    assert_eq!(
-        common::normalize_index(&reparsed),
-        common::normalize_index(&parsed)
-    );
+    assert_eq!(normalize_index(&reparsed), normalize_index(&parsed));
 }
 
 #[test]
@@ -237,7 +212,7 @@ fn index_parse_rejects_corrupted_and_malformed_data() {
     assert!(Index::parse(&[]).is_err());
     assert!(Index::parse(&[0u8; 31]).is_err());
 
-    // Build a valid minimal git index via real git to tamper with.
+    // Generate a real git index to tamper with.
     let dir = TempDir::new("rit-index-corrupt").unwrap();
     let root = dir.path();
     run_git_checked(root, &["init", "-b", "main"], &[]);
@@ -246,39 +221,27 @@ fn index_parse_rejects_corrupted_and_malformed_data() {
     let valid = fs::read(root.join(REPOSITORY).join(INDEX)).unwrap();
     assert!(Index::parse(&valid).is_ok());
 
-    // 2. Flip a bit in the payload without updating checksum -> must fail checksum check
+    // 2. Corrupted payload byte -> checksum mismatch
     let mut bad_payload = valid.clone();
     bad_payload[16] ^= 0x01;
-    assert!(
-        Index::parse(&bad_payload).is_err(),
-        "Corrupted payload byte should fail SHA-1 checksum verification"
-    );
+    assert!(Index::parse(&bad_payload).is_err());
 
-    // 3. Flip a bit in the trailing 20-byte checksum
-    let mut bad_checksum = valid.clone();
-    let last = bad_checksum.len() - 1;
-    bad_checksum[last] ^= 0x80;
-    assert!(
-        Index::parse(&bad_checksum).is_err(),
-        "Corrupted trailing checksum should be rejected"
-    );
+    // 3. Corrupted trailing SHA-1 checksum
+    let mut bad_checksum = valid;
+    *bad_checksum.last_mut().unwrap() ^= 0x80;
+    assert!(Index::parse(&bad_checksum).is_err());
 
-    // Helper to build a minimal 0-entry index with custom signature & version and valid checksum.
     let make_header_only = |sig: [u8; 4], version: u32| -> Vec<u8> {
         let mut raw = Vec::new();
         raw.extend_from_slice(&sig);
         raw.extend_from_slice(&version.to_be_bytes());
         raw.extend_from_slice(&0u32.to_be_bytes());
-        let sum = hash(&raw);
-        raw.extend_from_slice(sum.as_ref());
+        raw.extend_from_slice(hash(&raw).as_ref());
         raw
     };
 
     // 4. Invalid signature with valid checksum
-    assert!(
-        Index::parse(&make_header_only(*b"XXXX", 2)).is_err(),
-        "Non-DIRC signature should be rejected"
-    );
+    assert!(Index::parse(&make_header_only(*b"XXXX", 2)).is_err());
 
     // 5. Unsupported index versions with valid checksum
     for bad_ver in [0u32, 1, 5, 99] {
@@ -290,49 +253,71 @@ fn index_parse_rejects_corrupted_and_malformed_data() {
 }
 
 // =============================================================================
-// Reference Parsing
+// Repository Reference Reading & Writing
 // =============================================================================
 
-// Assuming rit can handle invalid HEAD/branch data, but it can't
-/*
 #[test]
-fn reference_parse_handles_symref_and_oid_and_rejects_invalid() {
-    // Symbolic ref (Git format: "ref: refs/heads/main\n")
-    // todo: How to deal with characters like \n
-    let sym = Reference::parse(b"ref: refs/heads/main\n".to_vec())
-        .expect("Valid Git symref should parse");
-    assert!(sym.is_symref());
-    assert!(!sym.is_oid());
+fn repository_reads_and_writes_git_format_references() {
+    let dir = TempDir::new("rit-repo-refs").unwrap();
+    let root = dir.path();
+    run_git_checked(root, &["init", "-b", "main"], &[]);
+
+    let repo = Repository::build(root).expect("Repository::build should succeed");
+
+    // 1. Reading Git's `.git/HEAD` ("ref: refs/heads/main\n") must yield a Sym ref
+    //    pointing to `refs/heads/main` without a trailing newline.
+    let head = repo
+        .read_head()
+        .expect("Repository::read_head should parse Git's HEAD");
+    assert!(head.is_symref());
     assert_eq!(
-        sym.relative_path(),
-        Some(&RelativePath::new("refs/heads/main".into()))
+        head.relative_path(),
+        Some(&PathBuf::from("refs/heads/main"))
     );
 
-    // Direct OID ref (Git format: 40 hex chars + "\n")
-    let hex = "8108bdc25ef58ffcfe56b8b5e406d64818ddf849";
-    let expected_oid = hex.try_into().unwrap();
-    let direct = Reference::parse(format!("{hex}\n").into_bytes())
-        .expect("Valid 40-char hex OID ref should parse");
-    assert!(direct.is_oid());
-    assert!(!direct.is_symref());
-    assert_eq!(direct.oid(), Some(&expected_oid));
+    // 2. Writing and reading back an OID reference (Git format: 40-char hex + '\n').
+    let oid = ObjectId::try_from("8108bdc25ef58ffcfe56b8b5e406d64818ddf849").unwrap();
+    let main_ref_path = PathBuf::from("refs/heads/main");
+    repo.write_reference(&main_ref_path, &Reference::from(oid.clone()))
+        .expect("write_reference should write OID ref");
 
-    // Malformed references must be rejected
-    let invalid: &[&[u8]] = &[
-        b"",
-        b"not-a-valid-ref\n",
-        b"8108bdc25ef58ffcfe56b8b5e406d64818ddf84\n", // 39 hex chars
-        b"ref: /etc/passwd\n",                        // absolute path in symref
+    let parsed_oid_ref = repo
+        .read_reference(&main_ref_path)
+        .expect("read_reference should read written OID ref");
+    assert!(parsed_oid_ref.is_oid());
+    assert_eq!(parsed_oid_ref.oid(), Some(&oid));
+
+    // 3. Reading a nested branch symref ("ref: refs/heads/feature/topic\n") must succeed.
+    fs::write(
+        root.join(REPOSITORY).join(HEAD),
+        "ref: refs/heads/feature/topic\n",
+    )
+    .unwrap();
+    let nested_head = repo
+        .read_head()
+        .expect("read_head should support nested branch names with slashes");
+    assert_eq!(
+        nested_head.relative_path(),
+        Some(&PathBuf::from("refs/heads/feature/topic"))
+    );
+
+    // 4. Malformed / unsafe references must be rejected.
+    let invalid_refs = [
+        "",
+        "not-an-oid\n",
+        "8108bdc25ef58ffcfe56b8b5e406d64818ddf84\n", // 39 hex chars
+        "ref: /etc/passwd\n",                        // absolute path
+        "ref: ../../../etc/passwd\n",                // parent traversal
     ];
-    for raw in invalid {
+    for raw in invalid_refs {
+        fs::write(root.join(REPOSITORY).join(HEAD), raw).unwrap();
         assert!(
-            Reference::parse(raw.to_vec()).is_err(),
-            "Reference::parse should reject {:?}",
-            String::from_utf8_lossy(raw)
+            repo.read_head().is_err(),
+            "read_head should reject malformed HEAD content {:?}",
+            raw
         );
     }
 }
-*/
 
 // =============================================================================
 // LockFile Atomicity, Concurrency & Cleanup
@@ -343,7 +328,6 @@ fn lockfile_atomic_commit_and_cleanup() {
     let dir = TempDir::new("rit-lock-atomic").unwrap();
     let target = dir.path().join("HEAD");
     let lock_path = dir.path().join("HEAD.lock");
-
     fs::write(&target, "old content\n").unwrap();
 
     let mut lf = LockFile::new(&target);
@@ -393,28 +377,25 @@ fn lockfile_prevents_double_hold_and_cleans_up_on_drop() {
         lf1.hold().unwrap();
         lf1.write_all(b"partial uncommitted write").unwrap();
 
-        // Second holder must fail with AlreadyExists.
+        // Second holder must fail with AlreadyExists without deleting lf1's lock on drop.
         let mut lf2 = LockFile::new(&target);
         let err = lf2
             .hold()
             .expect_err("second LockFile::hold must fail while first is active");
         assert_eq!(err.kind(), ErrorKind::AlreadyExists);
-        // Dropping lf2 must NOT delete lf1's active lock file!
         drop(lf2);
         assert!(
             lock_path.exists(),
-            "Dropping an unheld LockFile must NOT delete another holder's active .lock file!"
+            "Dropping an unheld LockFile must not delete another holder's active .lock file"
         );
     }
 
-    // After lf1 drops without commit: .lock is cleaned up and original target is intact.
+    // After lf1 drops without commit: .lock is removed and original target is intact.
     assert!(!lock_path.exists());
     assert_eq!(fs::read(&target).unwrap(), b"original");
 
-    // A new LockFile can now acquire and commit.
     let mut lf3 = LockFile::new(&target);
-    lf3.hold()
-        .expect("should be able to re-acquire lock after drop");
+    lf3.hold().expect("should re-acquire lock after drop");
     lf3.write_all(b"committed").unwrap();
     lf3.commit().unwrap();
     assert_eq!(fs::read(&target).unwrap(), b"committed");
@@ -425,10 +406,7 @@ fn lockfile_commit_without_hold_fails() {
     let dir = TempDir::new("rit-lock-no-hold").unwrap();
     let target = dir.path().join("ref");
     let lf = LockFile::new(&target);
-    assert!(
-        lf.commit().is_err(),
-        "commit without prior hold must return Err"
-    );
+    assert!(lf.commit().is_err(), "commit without prior hold must fail");
     assert!(!target.exists());
 }
 
@@ -467,7 +445,6 @@ fn lockfile_concurrent_threads_mutual_exclusion() {
         .sum();
     assert!(winners >= 1, "At least one thread must succeed");
 
-    // Target file must contain a complete, uncorrupted write from one winner.
     let content = fs::read_to_string(target.as_ref()).unwrap();
     assert!(
         content.starts_with("writer-") && content.ends_with('\n'),
@@ -476,34 +453,3 @@ fn lockfile_concurrent_threads_mutual_exclusion() {
     );
     assert!(!dir.path().join("shared_ref.lock").exists());
 }
-
-// =============================================================================
-// RelativePath Validation
-// =============================================================================
-
-// #[test]
-// fn relative_path_validation_and_traversal_rejection() {
-//     assert!(get_relative_path(".", "a.txt").is_ok());
-//     assert!(get_relative_path(".", "dir/sub/file.txt").is_ok());
-
-//     // Absolute paths must be rejected.
-//     assert!(get_relative_path(".", "/etc/passwd").is_err());
-//     assert!(get_relative_path(".", "/").is_err());
-
-//     // Parent directory traversal (`..`) must be rejected to prevent path escape attacks.
-//     assert!(
-//         get_relative_path(".", "../escape.txt").is_err(),
-//         "RelativePath should reject leading '..' traversal"
-//     );
-//     assert!(
-//         get_relative_path(".", "a/../../escape.txt").is_err(),
-//         "RelativePath should reject embedded '..' traversal"
-//     );
-
-//     // get_relative_path must reject targets outside base directory.
-//     let base_dir = TempDir::new("rit-rel-base").unwrap();
-//     let other_dir = TempDir::new("rit-rel-other").unwrap();
-//     let outside_file = other_dir.path().join("outside.txt");
-//     fs::write(&outside_file, "x").unwrap();
-//     assert!(get_relative_path(base_dir.path(), &outside_file).is_err());
-// }

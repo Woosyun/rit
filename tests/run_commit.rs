@@ -1,6 +1,6 @@
 mod common;
 
-use common::TestHarness;
+use common::{DEFAULT_AUTHOR, EMPTY_TREE_OID, TestHarness, read_objects, read_references};
 use rit::prelude::*;
 use std::fs;
 use tempdir::TempDir;
@@ -11,98 +11,88 @@ use tempdir::TempDir;
 
 #[test]
 fn commit_fails_without_repository_initialized() {
-    // Empty uninitialized directory
-    let th_empty = TestHarness::new();
-    let res_empty = th_empty.try_rit_commit(
-        "erroneous commit",
-        "me",
-        "me@example.com",
-        "me",
-        "me@example.com",
-    );
+    // 1. Empty uninitialized directory
+    let empty_dir = TestHarness::new();
+    let res = empty_dir.try_rit_commit("erroneous commit", DEFAULT_AUTHOR, DEFAULT_AUTHOR);
     assert!(
-        res_empty.is_err(),
+        res.is_err(),
         "commit must return Err on an empty uninitialized directory"
     );
     assert!(
-        !th_empty.rit_path().join(REPOSITORY).exists(),
+        !empty_dir.rit_repo().exists(),
         "failed commit must not create a .git directory"
     );
 
-    // Uninitialized directory with files
-    let th = TestHarness::new();
-    th.write_file("a.txt", "hello\n");
-
-    let res = th.try_rit_commit(
-        "erroneous commit",
-        "me",
-        "me@example.com",
-        "me",
-        "me@example.com",
-    );
+    // 2. Uninitialized directory with files
+    let with_files = TestHarness::new();
+    with_files.write_file("a.txt", "hello\n");
+    let res = with_files.try_rit_commit("erroneous commit", DEFAULT_AUTHOR, DEFAULT_AUTHOR);
     assert!(
         res.is_err(),
         "commit must return Err when repository is not initialized"
     );
     assert!(
-        !th.rit_path().join(REPOSITORY).exists(),
+        !with_files.rit_repo().exists(),
         "failed commit must not create a .git directory"
     );
 }
 
 #[test]
-fn commit_builder_fails_when_working_directory_missing() {
-    let res = commit::Builder::new()
-        .message("msg")
-        .author("me", "me@example.com")
-        .committer("me", "me@example.com")
-        .build();
-    assert!(res.is_err(), "build should fail without working_directory");
-}
+fn commit_builder_fails_when_required_fields_are_missing() {
+    let temp = TempDir::new("rit-commit-builder-validation").unwrap();
+    let (name, email) = DEFAULT_AUTHOR;
 
-#[test]
-fn commit_builder_fails_when_message_missing() {
-    let temp = TempDir::new("rit-commit-no-msg").unwrap();
-    let res = commit::Builder::new()
-        .working_directory(temp.path())
-        .author("me", "me@example.com")
-        .committer("me", "me@example.com")
-        .build();
-    assert!(res.is_err(), "build should fail without commit message");
-}
+    assert!(
+        commit::Builder::new()
+            .message("msg")
+            .author(name, email)
+            .committer(name, email)
+            .build()
+            .is_err(),
+        "build should fail without working_directory"
+    );
 
-#[test]
-fn commit_builder_fails_when_author_missing() {
-    let temp = TempDir::new("rit-commit-no-author").unwrap();
-    let res = commit::Builder::new()
-        .working_directory(temp.path())
-        .message("msg")
-        .committer("me", "me@example.com")
-        .build();
-    assert!(res.is_err(), "build should fail without author");
-}
+    assert!(
+        commit::Builder::new()
+            .working_directory(temp.path())
+            .author(name, email)
+            .committer(name, email)
+            .build()
+            .is_err(),
+        "build should fail without commit message"
+    );
 
-#[test]
-fn commit_builder_fails_when_committer_missing() {
-    let temp = TempDir::new("rit-commit-no-committer").unwrap();
-    let res = commit::Builder::new()
-        .working_directory(temp.path())
-        .message("msg")
-        .author("me", "me@example.com")
-        .build();
-    assert!(res.is_err(), "build should fail without committer");
+    assert!(
+        commit::Builder::new()
+            .working_directory(temp.path())
+            .message("msg")
+            .committer(name, email)
+            .build()
+            .is_err(),
+        "build should fail without author"
+    );
+
+    assert!(
+        commit::Builder::new()
+            .working_directory(temp.path())
+            .message("msg")
+            .author(name, email)
+            .build()
+            .is_err(),
+        "build should fail without committer"
+    );
 }
 
 #[test]
 fn commit_fails_when_working_directory_does_not_exist() {
     let temp = TempDir::new("rit-commit-missing-dir").unwrap();
-    let nonexistent = temp.path().join("nope");
+    let (name, email) = DEFAULT_AUTHOR;
 
     let res = commit::Builder::new()
-        .working_directory(&nonexistent)
+        .working_directory(temp.path().join("nope"))
         .message("msg")
-        .author("me", "me@example.com")
-        .committer("me", "me@example.com")
+        .author(name, email)
+        .committer(name, email)
         .build();
     assert!(res.is_err(), "build should fail for nonexistent directory");
 }
@@ -117,26 +107,23 @@ fn empty_repository_sequential_commits() {
     th.init();
 
     // First (root) commit on an empty working tree: no `parent` header, empty tree OID.
-    th.commit("first commit", "me", "me1234@example.com");
+    th.commit("first commit");
     let first_oid = th.head_oid_rit().unwrap();
 
-    // Second & third commits build a linear parent chain.
-    th.commit("second commit", "me", "me1234@example.com");
+    // Subsequent commits form a linear parent chain.
+    th.commit("second commit");
     let second_oid = th.head_oid_rit().unwrap();
     assert_ne!(first_oid, second_oid);
 
-    th.commit("third commit", "me", "me1234@example.com");
+    th.commit("third commit");
     let third_oid = th.head_oid_rit().unwrap();
     assert_ne!(second_oid, third_oid);
 
-    // Empty tree object (4b825dc642cb6eb9a060e54bf8d69288fbee4904) must exist in objects.
-    let empty_tree_oid = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
-        .try_into()
-        .unwrap();
-    let objects = common::read_objects(&th.rit_path().join(REPOSITORY)).unwrap();
+    let empty_tree_oid = ObjectId::try_from(EMPTY_TREE_OID).unwrap();
+    let objects = read_objects(&th.rit_repo()).unwrap();
     assert!(
         objects.contains_key(&empty_tree_oid),
-        "Empty tree object 4b825dc642cb6eb9a060e54bf8d69288fbee4904 should be stored"
+        "Empty tree object {EMPTY_TREE_OID} should be stored"
     );
 }
 
@@ -145,7 +132,7 @@ fn commit_single_file() {
     let th = TestHarness::new();
     th.init();
     th.write_file("hello.txt", "hello world\n");
-    th.commit("add hello.txt", "Alice", "alice@example.com");
+    th.commit("add hello.txt");
 }
 
 #[test]
@@ -156,34 +143,31 @@ fn commit_add_modify_delete_and_delete_all_lifecycle() {
     // Commit 1: initial files
     th.write_file("a.txt", "alpha v1\n");
     th.write_file("b.txt", "beta v1\n");
-    th.commit("c1: add a and b", "Alice", "alice@example.com");
-    let objects_after_c1 = common::read_objects(&th.rit_path().join(REPOSITORY)).unwrap();
+    th.commit("c1: add a and b");
+    let objects_after_c1 = read_objects(&th.rit_repo()).unwrap();
 
     // Commit 2: modify a.txt, add c.txt
     th.write_file("a.txt", "alpha v2\n");
     th.write_file("c.txt", "gamma v1\n");
-    th.commit("c2: edit a and add c", "Alice", "alice@example.com");
+    th.commit("c2: edit a and add c");
 
     // Commit 3: delete b.txt, modify c.txt
     th.remove_file("b.txt");
     th.write_file("c.txt", "gamma v2\n");
-    th.commit("c3: delete b and edit c", "Alice", "alice@example.com");
+    th.commit("c3: delete b and edit c");
 
     // Commit 4: delete all remaining files (back to empty tree)
     th.remove_file("a.txt");
     th.remove_file("c.txt");
-    th.commit("c4: remove everything", "Alice", "alice@example.com");
+    th.commit("c4: remove everything");
 
-    // All historical objects from c1 must remain intact in the object database.
-    let objects_after_c4 = common::read_objects(&th.rit_path().join(REPOSITORY)).unwrap();
+    // Historical objects from c1 must remain intact in the object database.
+    let objects_after_c4 = read_objects(&th.rit_repo()).unwrap();
     for (oid, raw) in &objects_after_c1 {
         assert_eq!(
             objects_after_c4.get(oid),
             Some(raw),
-            "Historical object {} must not be lost or altered",
-            // encode_oid_to_hex(oid)
-            // <String as From<&ObjectId>>::from(oid)
-            oid
+            "Historical object {oid} must not be lost or altered"
         );
     }
 }
@@ -197,17 +181,17 @@ fn commit_deduplicates_identical_blobs_within_and_across_commits() {
     th.write_file("copy1.txt", "identical payload\n");
     th.write_file("copy2.txt", "identical payload\n");
     th.write_file("nested/copy3.txt", "identical payload\n");
-    th.commit("add identical files", "Alice", "alice@example.com");
+    th.commit("add identical files");
 
     // Committing again with no file changes must reuse existing blob and tree objects cleanly.
-    th.commit("no-op commit", "Alice", "alice@example.com");
+    th.commit("no-op commit");
 
     // Modify one file, commit, then revert it back to original content.
     th.write_file("copy1.txt", "temporarily modified\n");
-    th.commit("modify copy1", "Alice", "alice@example.com");
+    th.commit("modify copy1");
 
     th.write_file("copy1.txt", "identical payload\n");
-    th.commit("revert copy1", "Alice", "alice@example.com");
+    th.commit("revert copy1");
 }
 
 // =============================================================================
@@ -220,12 +204,10 @@ fn commit_with_distinct_author_and_committer() {
     th.init();
     th.write_file("patch.txt", "submitted by author, applied by committer\n");
 
-    th.commit_with_committer(
+    th.commit_as(
         "apply external patch",
-        "Original Author",
-        "author@example.org",
-        "Repo Maintainer",
-        "maintainer@example.com",
+        ("Original Author", "author@example.org"),
+        ("Repo Maintainer", "maintainer@example.com"),
     );
 }
 
@@ -234,35 +216,29 @@ fn commit_message_formatting_and_unicode_edge_cases() {
     let th = TestHarness::new();
     th.init();
 
-    // Message without trailing newline (Git ensures a single trailing '\n')
+    // Without trailing newline (Git ensures a single trailing '\n')
     th.write_file("f.txt", "1");
-    th.commit("no trailing newline", "Alice", "alice@example.com");
+    th.commit("no trailing newline");
 
-    // Message already ending with trailing newline (must not double-append '\n')
+    // Already ending with trailing newline (must not double-append '\n')
     th.write_file("f.txt", "2");
-    th.commit("with trailing newline\n", "Alice", "alice@example.com");
+    th.commit("with trailing newline\n");
 
     // Multiline message with blank line separating subject and body
     th.write_file("f.txt", "3");
-    th.commit(
-        "Subject line\n\nDetailed body paragraph 1.\n\n- bullet 1\n- bullet 2\n",
-        "Alice",
-        "alice@example.com",
-    );
+    th.commit("Subject line\n\nDetailed body paragraph 1.\n\n- bullet 1\n- bullet 2\n");
 
-    // Unicode / CJK / emoji message and author/committer names
+    // Unicode / CJK / emoji message and identities
     th.write_file("f.txt", "4");
-    th.commit_with_committer(
+    th.commit_as(
         "한글 커밋 메시지 🚀 café\n\n본문 내용",
-        "홍길동",
-        "hong@example.kr",
-        "José García",
-        "jose@example.es",
+        ("홍길동", "hong@example.kr"),
+        ("José García", "jose@example.es"),
     );
 
     // Empty commit message
     th.write_file("f.txt", "5");
-    th.commit("", "Alice", "alice@example.com");
+    th.commit("");
 }
 
 // =============================================================================
@@ -275,24 +251,23 @@ fn commit_on_detached_head_updates_head_directly_without_moving_branch() {
     th.init();
 
     th.write_file("v.txt", "v1\n");
-    th.commit("c1 on branch", "Alice", "alice@example.com");
+    th.commit("c1 on branch");
 
-    let refs_before = common::read_references(&th.rit_path().join(REPOSITORY)).unwrap();
+    let refs_before = read_references(&th.rit_repo()).unwrap();
     let detached_base = th.detach_head_to_current();
 
     th.write_file("v.txt", "v2\n");
-    th.commit("c2 on detached HEAD", "Alice", "alice@example.com");
+    th.commit("c2 on detached HEAD");
 
-    let new_head = fs::read_to_string(th.rit_path().join(REPOSITORY).join(HEAD)).unwrap();
+    let new_head = fs::read_to_string(th.rit_repo().join(HEAD)).unwrap();
     assert_ne!(
         new_head.trim(),
         detached_base,
         "Detached HEAD should advance to new commit"
     );
-
-    let refs_after = common::read_references(&th.rit_path().join(REPOSITORY)).unwrap();
     assert_eq!(
-        refs_before, refs_after,
+        read_references(&th.rit_repo()).unwrap(),
+        refs_before,
         "Committing on detached HEAD must not modify branch refs under refs/heads"
     );
 }
@@ -302,31 +277,24 @@ fn commit_on_nested_branch_name_creates_ref_parent_directories() {
     let th = TestHarness::new();
     th.init();
 
-    // Point HEAD to an unborn branch inside nested directories: refs/heads/feature/deep/topic
     th.set_head_branch("feature/deep/topic");
 
     th.write_file("feature.txt", "new feature\n");
-    th.commit("commit on nested branch", "Alice", "alice@example.com");
+    th.commit("commit on nested branch");
 
     let ref_file = th
-        .rit_path()
-        .join(REPOSITORY)
+        .rit_repo()
         .join(REFS)
         .join(HEADS)
         .join("feature/deep/topic");
     assert!(
         ref_file.is_file(),
-        "Nested branch ref file {:?} should be created",
+        "Nested branch ref {:?} should exist",
         ref_file
     );
 
-    // Second commit on the same nested branch updates the ref properly
     th.write_file("feature.txt", "new feature v2\n");
-    th.commit(
-        "second commit on nested branch",
-        "Alice",
-        "alice@example.com",
-    );
+    th.commit("second commit on nested branch");
 }
 
 #[test]
@@ -335,26 +303,22 @@ fn commit_through_chained_symbolic_refs_updates_target_ref() {
     th.init();
 
     th.write_file("base.txt", "base\n");
-    th.commit("base commit", "Alice", "alice@example.com");
+    th.commit("base commit");
 
-    // Discover the initial branch name (e.g. main or master) and create:
-    // HEAD -> ref: refs/heads/alias -> ref: refs/heads/<initial_branch>
-    let head_content = fs::read_to_string(th.rit_path().join(REPOSITORY).join(HEAD)).unwrap();
-    let initial_target = head_content
-        .strip_prefix("ref: ")
-        .unwrap()
-        .trim_end_matches('\n')
-        .to_string();
+    // Set up: HEAD -> refs/heads/alias -> refs/heads/<initial_branch>
+    let initial_branch = th
+        .head_branch_name()
+        .expect("HEAD should point to an initial branch");
+    let initial_target = format!("{REFS}/{HEADS}/{initial_branch}");
 
     th.write_symref("refs/heads/alias", &initial_target);
     th.set_head_branch("alias");
 
     th.write_file("base.txt", "updated through symref chain\n");
-    th.commit("commit via chained symref", "Alice", "alice@example.com");
+    th.commit("commit via chained symref");
 
     // Both HEAD and refs/heads/alias must remain symbolic refs; only the final target ref moves.
-    let alias_raw =
-        fs::read_to_string(th.rit_path().join(REPOSITORY).join("refs/heads/alias")).unwrap();
+    let alias_raw = fs::read_to_string(th.rit_repo().join("refs/heads/alias")).unwrap();
     assert_eq!(alias_raw, format!("ref: {initial_target}\n"));
 }
 
@@ -363,9 +327,9 @@ fn commit_fails_when_index_lock_is_held() {
     let th = TestHarness::new();
     th.init();
     th.write_file("a.txt", "v1\n");
-    th.commit("initial", "Alice", "alice@example.com");
+    th.commit("initial");
 
-    let index_path = th.rit_path().join(REPOSITORY).join(INDEX);
+    let index_path = th.rit_repo().join(INDEX);
     let index_before = fs::read(&index_path).unwrap();
     let head_before = th.head_oid_rit().unwrap();
 
@@ -374,13 +338,7 @@ fn commit_fails_when_index_lock_is_held() {
     lock.hold().expect("Should acquire index.lock");
 
     th.write_file("a.txt", "v2\n");
-    let res = th.try_rit_commit(
-        "should fail due to lock",
-        "Alice",
-        "alice@example.com",
-        "Alice",
-        "alice@example.com",
-    );
+    let res = th.try_rit_commit("blocked by lock", DEFAULT_AUTHOR, DEFAULT_AUTHOR);
     assert!(
         res.is_err(),
         "commit should fail cleanly when .git/index.lock is already held"
@@ -388,7 +346,6 @@ fn commit_fails_when_index_lock_is_held() {
 
     drop(lock);
 
-    // Original index and HEAD must remain untouched.
     assert_eq!(fs::read(&index_path).unwrap(), index_before);
     assert_eq!(th.head_oid_rit().unwrap(), head_before);
 }
