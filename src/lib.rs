@@ -1,4 +1,6 @@
 // commands
+pub mod branch;
+pub mod checkout;
 pub mod commit;
 pub mod init;
 
@@ -15,6 +17,8 @@ pub mod sha1;
 pub mod zlib;
 
 pub mod prelude {
+    pub use super::branch;
+    pub use super::checkout;
     pub use super::commit;
     pub use super::init;
 

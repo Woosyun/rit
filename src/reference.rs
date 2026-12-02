@@ -39,11 +39,11 @@ impl From<ObjectId> for Reference {
         Self::Oid(oid)
     }
 }
-// impl From<RelativePath> for Reference {
-//     fn from(relative_path: RelativePath) -> Self {
-//         Self::Sym(relative_path)
-//     }
-// }
+impl From<RelativePath> for Reference {
+    fn from(relative_path: RelativePath) -> Self {
+        Self::Sym(relative_path)
+    }
+}
 
 impl fmt::Display for Reference {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
