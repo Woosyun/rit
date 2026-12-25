@@ -1,29 +1,22 @@
 //! # File-Write-Locking
 //! Refer git/lockfile.h
 //!
-//! Mutual exclusion, atomic writing.
-//! Reading is not gonna be blocked, if 'rename' is atomic.
-//! When we write file, we create {file name}.lock file first,
-//! write contents into it, rename file name to {file name}.
-//!
-//! With OptionOptions::new().create_new(true), we can notice
-//! when there is somebody already locked.
-//!
 //! Even when process finish before LockFile is renamed,
 //! cleaning up should be garanteed.
 //!
-//! But could drop trait be problematic,
-//! considering drop trait return (),
-//! it cannot handle errors, including disk error?
+//! But drop trait could be problem,
+//! considering drop trait returns (),
+//! cannot handle errors, including disk error?
+//!
 //!
 //! ## Compare to OS file locking
 //! ### OS File-Locking
-//! pros: kernel level locking. automatic releasing
-//! cons: behaviour depends on OS ( flock on Unix, LockFileEx on Windows)
+//! pros: Kernel level locking, automatic releasing
+//! cons: Behaviour depends on OS ( flock on Unix, LockFileEx on Windows)
 //!
 //! ### File existence locking
-//! pros: true cross platform safety
-//! cons: fragile
+//! pros: True cross platform safety
+//! cons: Fragile
 
 use std::{fs, io, path};
 
@@ -55,6 +48,7 @@ impl LockFile {
 
         Ok(())
     }
+
     pub fn commit(mut self) -> io::Result<()> {
         if self.file.is_none() {
             return Err(io::Error::new(

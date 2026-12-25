@@ -57,14 +57,15 @@ impl Repository {
         self.read_reference(&HEAD.into())
     }
 
-    pub fn read_reference(&self, dest_relative_path: &RelativePath) -> io::Result<Reference> {
-        let path = self.path.join(dest_relative_path);
+    pub fn read_reference(&self, src_rel: &RelativePath) -> io::Result<Reference> {
+        let path = self.path.join(src_rel);
         let ref_str = fs::read_to_string(path)?;
         let reference = if let Some(sym_ref) = ref_str.strip_prefix(SYM_REF_PREFIX) {
-            validate_relative_path_as_reference(path::Path::new(sym_ref))?
+            let sym_ref = sym_ref.trim();
+            <Reference as From<RelativePath>>::from(sym_ref.into())
         } else {
             let oid = <ObjectId as TryFrom<&str>>::try_from(&ref_str)?;
-            Reference::Oid(oid)
+            <Reference as From<ObjectId>>::from(oid)
         };
 
         Ok(reference)
@@ -80,22 +81,22 @@ impl Repository {
     }
 }
 
-fn validate_relative_path_as_reference(path: &path::Path) -> io::Result<Reference> {
-    if !path.is_relative() {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "Cannot convert pathbuf to SymRef if it is not relative",
-        ));
-    }
+// fn validate_relative_path_as_reference(path: &path::path) -> io::result<reference> {
+//     if !path.is_relative() {
+//         return err(io::error::new(
+//             io::errorkind::invaliddata,
+//             "cannot convert pathbuf to symref if it is not relative",
+//         ));
+//     }
 
-    // tothink: sym ref may contains 3 components,
-    // or HEAD?
-    if path.components().collect::<Vec<_>>().len() != 3 {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "Invalid pathbuf to be sym ref",
-        ));
-    }
+//     // tothink: sym ref may contains 3 components,
+//     // or head?
+//     if path.components().collect::<vec<_>>().len() != 3 {
+//         return err(io::error::new(
+//             io::errorkind::invaliddata,
+//             "invalid pathbuf to be sym ref",
+//         ));
+//     }
 
-    Ok(Reference::Sym(path.to_path_buf()))
-}
+//     ok(reference::sym(path.to_path_buf()))
+// }

@@ -107,7 +107,7 @@ impl Command {
         for index_entry in index.entries() {
             store_index.insert(index_entry)?;
         }
-        let (_, tree_oid, _) = self.store_tree("/".to_string(), store_index)?;
+        let tree_entry = self.store_tree("/".to_string(), store_index)?;
 
         // 3. Create commit
         let mut parent_ref = self.repository.read_head()?;
@@ -120,7 +120,7 @@ impl Command {
         }
         let parent_oid = parent_ref.oid().unwrap();
         let commit = Commit::new(
-            tree_oid,
+            tree_entry.object_id,
             parent_oid.to_owned(),
             self.author,
             self.committer,
@@ -158,7 +158,8 @@ impl Command {
                 let tree = Tree::new(entries);
                 let oid = self.repository.database.store(tree.into())?;
 
-                (DIRECTORY_MODE, oid, name) as TreeEntry
+                // (DIRECTORY_MODE, oid, name) as TreeEntry
+                TreeEntry::new(EntryMode::Directory, oid, name)
             }
             StoreIndex::Entry(tree_entry) => tree_entry,
         };
@@ -179,7 +180,7 @@ impl StoreIndex {
     // creates TreeEntry from it,
     // call 'insert_recursively' method to store it.
     fn insert(&mut self, index_entry: &IndexEntry) -> io::Result<()> {
-        let mode = index_entry.mode().to_owned();
+        let mode = index_entry.mode().to_owned().try_into()?;
         let oid = index_entry.oid().clone();
         let relative_path = index_entry.relative_path();
 
@@ -195,7 +196,7 @@ impl StoreIndex {
             .take(len_of_parents)
             .map(|comp| comp.as_os_str().to_string_lossy().to_string()) // tothink: sorting based on path?
             .collect::<collections::VecDeque<String>>();
-        let tree_entry: TreeEntry = (mode, oid, file_name);
+        let tree_entry = TreeEntry::new(mode, oid, file_name);
 
         self.insert_recursively(parents, tree_entry);
 
@@ -212,7 +213,7 @@ impl StoreIndex {
         if let StoreIndex::Tree(m) = self {
             if parents.is_empty() {
                 //todo: optimize dealing with name of entry.
-                m.insert(tree_entry.2.clone(), StoreIndex::Entry(tree_entry));
+                m.insert(tree_entry.base_name.clone(), StoreIndex::Entry(tree_entry));
             } else {
                 let parent = parents.pop_front().unwrap();
                 m.entry(parent)
