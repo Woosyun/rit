@@ -7,6 +7,7 @@ pub use tree::*;
 pub mod commit;
 pub use commit::*;
 
+use std::fmt;
 use std::io;
 use std::io::Write;
 
@@ -67,7 +68,6 @@ impl TryFrom<&[u8]> for ObjectId {
         Ok(Self::new(oid))
     }
 }
-use std::fmt;
 impl fmt::Display for ObjectId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.0.iter().try_for_each(|b| write!(f, "{:02x}", b))
@@ -171,15 +171,26 @@ pub enum ObjectKind {
     Tree,
     Commit,
 }
-impl ObjectKind {
-    fn to_str(&self) -> &str {
-        match self {
+impl fmt::Display for ObjectKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let s = match self {
             Self::Blob => "blob",
             Self::Tree => "tree",
             Self::Commit => "commit",
-        }
+        };
+
+        write!(f, "{}", s)
     }
 }
+// impl ObjectKind {
+//     fn to_str(&self) -> &str {
+//         match self {
+//             Self::Blob => "blob",
+//             Self::Tree => "tree",
+//             Self::Commit => "commit",
+//         }
+//     }
+// }
 
 /// Byte representation of [`Object`],
 /// actual one to store/retrieve.
@@ -193,8 +204,8 @@ impl ObjectRaw {
 }
 impl From<Object> for ObjectRaw {
     fn from(obj: Object) -> ObjectRaw {
-        let mut out = Vec::with_capacity(256);
-        write!(&mut out, "{} {}\0", obj.kind.to_str(), obj.size).unwrap();
+        let mut out = Vec::new();
+        write!(&mut out, "{} {}\0", obj.kind, obj.size).unwrap();
         out = [out, obj.data].concat();
         //out.copy_from_slice(&obj.data);
 

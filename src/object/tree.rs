@@ -7,17 +7,17 @@ use std::io;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EntryMode {
     ExecutableFile = 0o100755,
-    ReadonlyFile = 0o040000,
-    Directory = 0o100644,
+    ReadonlyFile = 0o100644,
+    Directory = 0o040000,
 }
 impl fmt::Octal for EntryMode {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        fmt::Octal::fmt(&self, f)
+        fmt::Octal::fmt(&(*self as u32), f)
     }
 }
 impl fmt::Display for EntryMode {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{:o}", &self)
+        write!(f, "{:06o}", self)
     }
 }
 impl TryFrom<u32> for EntryMode {
@@ -25,7 +25,7 @@ impl TryFrom<u32> for EntryMode {
     fn try_from(n: u32) -> Result<Self, Self::Error> {
         let mode = match n {
             0o100644 => Self::ReadonlyFile,
-            0o40000 => Self::Directory,
+            0o040000 => Self::Directory,
             0o100755 => Self::ExecutableFile,
             _ => {
                 return Err(io::Error::new(
@@ -37,10 +37,6 @@ impl TryFrom<u32> for EntryMode {
         Ok(mode)
     }
 }
-
-// pub const EXECUTABLE_FILE_MODE: Mode = 0o100755;
-// pub const READONLY_FILE_MODE: Mode = 0o100644;
-// pub const DIRECTORY_MODE: Mode = 0o040000;
 
 /// Mode would be stored as 6-bytes
 #[derive(PartialEq, Eq)]
@@ -68,6 +64,9 @@ impl TreeEntry {
         } else {
             self.base_name.as_bytes().to_vec()
         }
+    }
+    pub fn base_name(&self) -> &str {
+        &self.base_name
     }
 }
 impl Ord for TreeEntry {
@@ -102,9 +101,11 @@ impl From<Tree> for Object {
             .into_iter()
             .map(|entry| {
                 [
-                    format!("{} ", entry.mode).into_bytes(),
-                    format!("{}\0", entry.base_name).into_bytes(),
-                    entry.object_id.as_ref().to_vec(),
+                    entry.mode.to_string().as_bytes(),
+                    " ".as_bytes(),
+                    entry.base_name().as_bytes(),
+                    "\0".as_bytes(),
+                    entry.object_id.as_ref(),
                 ]
                 .concat()
             })
@@ -150,7 +151,7 @@ pub mod tests {
         // "foo-bar" ('-') < "foo/" ('/') < "foo0" ('0')
         expected_body.extend_from_slice(b"100755 foo-bar\0");
         expected_body.extend_from_slice(&[0x11u8; 20]);
-        expected_body.extend_from_slice(b"40000 foo\0");
+        expected_body.extend_from_slice(b"040000 foo\0");
         expected_body.extend_from_slice(&[0x22u8; 20]);
         expected_body.extend_from_slice(b"100644 foo0\0");
         expected_body.extend_from_slice(&[0x33u8; 20]);
