@@ -102,9 +102,9 @@ impl From<Tree> for Object {
             .map(|entry| {
                 [
                     entry.mode.to_string().as_bytes(),
-                    " ".as_bytes(),
+                    b" ",
                     entry.base_name().as_bytes(),
-                    "\0".as_bytes(),
+                    b"\0",
                     entry.object_id.as_ref(),
                 ]
                 .concat()

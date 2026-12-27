@@ -59,17 +59,26 @@ impl Repository {
 
     pub fn read_reference(&self, src_rel: &RelativePath) -> io::Result<Reference> {
         let path = self.path.join(src_rel);
-        let ref_str = fs::read_to_string(path)?;
-        let reference = if let Some(sym_ref) = ref_str.strip_prefix(SYM_REF_PREFIX) {
-            let sym_ref = sym_ref.trim();
-            <Reference as From<RelativePath>>::from(sym_ref.into())
+        let data = fs::read_to_string(path)?;
+        let data = data
+            .split("\0")
+            .next()
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "Cannot get reference"))?;
+
+        let reference = if let Some(raw_ref) = data.strip_prefix(SYM_REF_PREFIX) {
+            let reference = validate_reference(raw_ref)?;
+            //todo: when read,
+            let sym_ref = path::Path::new(reference).join("\0");
+
+            <Reference as From<RelativePath>>::from(sym_ref)
         } else {
-            let oid = <ObjectId as TryFrom<&str>>::try_from(&ref_str)?;
+            let oid = <ObjectId as TryFrom<&str>>::try_from(data)?;
             <Reference as From<ObjectId>>::from(oid)
         };
 
         Ok(reference)
     }
+
     pub fn write_reference(
         &self,
         dest_relative_path: &RelativePath,
@@ -81,22 +90,13 @@ impl Repository {
     }
 }
 
-// fn validate_relative_path_as_reference(path: &path::path) -> io::result<reference> {
-//     if !path.is_relative() {
-//         return err(io::error::new(
-//             io::errorkind::invaliddata,
-//             "cannot convert pathbuf to symref if it is not relative",
-//         ));
-//     }
-
-//     // tothink: sym ref may contains 3 components,
-//     // or head?
-//     if path.components().collect::<vec<_>>().len() != 3 {
-//         return err(io::error::new(
-//             io::errorkind::invaliddata,
-//             "invalid pathbuf to be sym ref",
-//         ));
-//     }
-
-//     ok(reference::sym(path.to_path_buf()))
-// }
+fn validate_reference(path: &str) -> io::Result<&str> {
+    if path == path.trim() {
+        Ok(path)
+    } else {
+        Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "Invalid string to be reference",
+        ))
+    }
+}

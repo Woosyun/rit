@@ -1,5 +1,35 @@
 use crate::prelude::*;
+use crate::repository::HEAD;
 use std::{error, fs, io, path};
+
+pub struct Command {
+    repository: Repository,
+}
+impl Command {
+    pub fn execute(self) -> Result<(), Box<dyn error::Error>> {
+        match fs::create_dir(&self.repository.path) {
+            Ok(_) => (),
+            Err(error) => match error.kind() {
+                io::ErrorKind::AlreadyExists => {
+                    return Ok(());
+                }
+                _ => {
+                    return Err(error.into());
+                }
+            },
+        }
+
+        for sub_dir in ["objects", "refs", "refs/heads"] {
+            let target_path = self.repository.path.join(sub_dir);
+            fs::create_dir(target_path)?
+        }
+
+        let target_path = self.repository.path.join(HEAD);
+        let _ = fs::File::create(target_path)?;
+
+        Ok(())
+    }
+}
 
 #[derive(Default)]
 pub struct Builder {
@@ -24,31 +54,5 @@ impl Builder {
         };
         let repository = Repository::build(working_directory)?;
         Ok(Command { repository })
-    }
-}
-
-pub struct Command {
-    repository: Repository,
-}
-impl Command {
-    pub fn execute(self) -> Result<(), Box<dyn error::Error>> {
-        match fs::create_dir(&self.repository.path) {
-            Ok(_) => (),
-            Err(error) => match error.kind() {
-                io::ErrorKind::AlreadyExists => {
-                    return Ok(());
-                }
-                _ => {
-                    return Err(error.into());
-                }
-            },
-        }
-
-        for sub_dir in ["objects", "refs"] {
-            let target_path = self.repository.path.join(sub_dir);
-            fs::create_dir(target_path)?
-        }
-
-        Ok(())
     }
 }

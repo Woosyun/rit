@@ -197,6 +197,7 @@ impl TestHarness {
             .branch(name)
             .build()?
             .execute()
+            .map_err(Into::into)
     }
 
     /// Invokes `rit checkout` with a symbolic ref (`refs/heads/<branch>`).

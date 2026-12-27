@@ -1,9 +1,10 @@
-#![allow(dead_code)]
-
 use crate::prelude::*;
-use std::{error, io, path};
+use crate::repository::{HEADS, REFS};
+use std::{io, path};
 
+#[derive(Default)]
 pub enum BranchOption {
+    #[default]
     Add,
     Delete,
 }
@@ -14,8 +15,17 @@ pub struct Command {
     repository: Repository,
 }
 impl Command {
-    pub fn execute(self) -> Result<(), Box<dyn error::Error>> {
-        Ok(())
+    pub fn execute(self) -> io::Result<()> {
+        let relative_path = path::Path::new(REFS).join(HEADS).join(self.branch);
+
+        match self.branch_option {
+            BranchOption::Add => {
+                let current_reference = self.repository.read_head()?;
+                self.repository
+                    .write_reference(&relative_path, &current_reference)
+            }
+            _ => Ok(()),
+        }
     }
 }
 
@@ -47,14 +57,13 @@ impl Builder {
             io::Error::new(io::ErrorKind::InvalidData, "working directory is needed")
         })?;
         let repository = Repository::build(workdir)?;
+
         let cmd = Command {
             branch: self.branch.ok_or_else(|| {
                 io::Error::new(io::ErrorKind::InvalidInput, "branch name is needed")
             })?,
             repository,
-            branch_option: self.branch_option.ok_or_else(|| {
-                io::Error::new(io::ErrorKind::InvalidInput, "branch option is missing")
-            })?,
+            branch_option: self.branch_option.unwrap_or_default(),
         };
         Ok(cmd)
     }
