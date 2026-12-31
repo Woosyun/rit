@@ -1,12 +1,19 @@
-[package]
-name = "rit"
+[workspace]
+resolver = "3"
+members = [
+  "rit-lock",
+  "rit-refs",
+  "rit-database",
+  "rit-index",
+  "rit-workspace",
+  "rit-commands", "rit-common",
+]
+
+[workspace.package]
 version = "0.1.0"
 edition = "2024"
 
-[dev-dependencies]
-rand = "0.10.2"
-tempdir = "0.3.7"
-
-[dependencies]
-flate2 = "1.1.10"
-sha1 = "0.11.0"
+[workspace.dependencies]
+rit-lock = { path = "rit-lock" }
+rit-database = { path = "rit-database" }
+rit-common = { path = "rit-common" }

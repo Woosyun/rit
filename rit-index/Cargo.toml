@@ -1,0 +1,6 @@
+[package]
+name = "rit-index"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]

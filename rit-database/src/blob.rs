@@ -1,8 +1,5 @@
-use super::{Object, ObjectKind};
+use super::{Blob, Object, ObjectKind};
 
-pub struct Blob {
-    data: Vec<u8>,
-}
 impl Blob {
     pub fn new(data: Vec<u8>) -> Self {
         Blob { data }

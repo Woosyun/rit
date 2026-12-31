@@ -1,0 +1,6 @@
+[package]
+name = "rit-repository"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]

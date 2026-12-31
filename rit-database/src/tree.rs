@@ -1,15 +1,8 @@
-use super::{Object, ObjectId, ObjectKind};
+use super::{EntryMode, Object, ObjectId, ObjectKind, Tree, TreeEntry};
 use std::cmp;
 use std::fmt;
 use std::io;
 
-#[repr(u32)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum EntryMode {
-    ExecutableFile = 0o100755,
-    ReadonlyFile = 0o100644,
-    Directory = 0o040000,
-}
 impl fmt::Octal for EntryMode {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         fmt::Octal::fmt(&(*self as u32), f)
@@ -38,13 +31,6 @@ impl TryFrom<u32> for EntryMode {
     }
 }
 
-/// Mode would be stored as 6-bytes
-#[derive(PartialEq, Eq)]
-pub struct TreeEntry {
-    pub mode: EntryMode,
-    pub object_id: ObjectId,
-    pub base_name: String,
-}
 impl TreeEntry {
     pub fn new(mode: EntryMode, object_id: ObjectId, base_name: String) -> Self {
         Self {
@@ -81,10 +67,6 @@ impl PartialOrd for TreeEntry {
     }
 }
 
-#[derive(Default)]
-pub struct Tree {
-    entries: Vec<TreeEntry>,
-}
 impl Tree {
     pub fn new(entries: Vec<TreeEntry>) -> Self {
         Tree { entries }
@@ -119,7 +101,7 @@ impl From<Tree> for Object {
 #[cfg(test)]
 pub mod tests {
     use super::*;
-    use crate::object::ObjectRaw;
+    use crate::ObjectRaw;
 
     #[test]
     pub fn base_name_for_directory() {

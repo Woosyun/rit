@@ -1,13 +1,6 @@
-use super::*;
+use super::{Author, Commit, Object, ObjectId, ObjectKind};
 use std::io::Write;
 
-pub struct Commit {
-    tree: ObjectId,
-    parent: ObjectId,
-    author: Author,
-    committer: Committer,
-    message: String,
-}
 impl Commit {
     pub fn new(
         root_oid: ObjectId,
@@ -26,12 +19,6 @@ impl Commit {
     }
 }
 
-#[derive(Clone)]
-pub struct Author {
-    name: String,
-    email: String,
-    timestamp: u64,
-}
 pub type Committer = Author;
 impl Author {
     pub fn new(name: String, email: String, timestamp: u64) -> Self {

@@ -1,0 +1,7 @@
+[package]
+name = "rit-commands"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+rit-database = { workspace = true }

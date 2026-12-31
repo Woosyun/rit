@@ -1,0 +1,6 @@
+[package]
+name = "rit-lock"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]

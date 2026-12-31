@@ -1,10 +1,6 @@
-use std::{error, fs, path};
+use super::*;
+use std::{error, fs, io, path};
 
-/// Responsible for handle workspace.
-/// To read workspace and get file paths, use [`Workspace::list_files`].
-pub struct Workspace {
-    pub path: path::PathBuf,
-}
 impl Workspace {
     pub fn new<P: AsRef<path::Path>>(path: P) -> Self {
         Self {
@@ -16,35 +12,40 @@ impl Workspace {
     ///
     /// **Note** Result is not garanteed to be sorted.
     pub fn list_files(&self) -> Result<Vec<path::PathBuf>, Box<dyn error::Error>> {
-        let mut hash = vec![];
-        self.read_dir_recursively(&self.path, &mut hash)?;
+        fn read_dir_recursively(
+            base: &path::Path,
+            dir: &path::Path,
+            hash: &mut Vec<path::PathBuf>,
+        ) -> io::Result<()> {
+            for direntry in fs::read_dir(dir)? {
+                let direntry = direntry?;
+                let target_path = direntry.path();
 
-        Ok(hash)
-    }
-    fn read_dir_recursively<P: AsRef<path::Path>>(
-        &self,
-        dir: P,
-        hash: &mut Vec<path::PathBuf>,
-    ) -> Result<(), Box<dyn error::Error>> {
-        for direntry in fs::read_dir(&dir)? {
-            let direntry = direntry?;
-            let target_path = direntry.path();
+                //todo: filter with .gitignore
 
-            //todo: filter with .gitignore
-
-            let file_type = direntry.file_type()?;
-            if file_type.is_symlink() {
-                // todo: deal with symlink
-                continue;
-            } else if file_type.is_dir() {
-                self.read_dir_recursively(target_path, hash)?;
-            } else {
-                let relative_path = target_path.strip_prefix(&self.path)?.to_path_buf();
-                hash.push(relative_path);
+                let file_type = direntry.file_type()?;
+                if file_type.is_symlink() {
+                    // todo: deal with symlink
+                    continue;
+                } else if file_type.is_dir() {
+                    read_dir_recursively(base, &target_path, hash)?;
+                } else {
+                    let relative_path = target_path
+                        .strip_prefix(base)
+                        .map_err(|_| {
+                            io::Error::new(io::ErrorKind::InvalidData, "Cannot strip path")
+                        })?
+                        .to_path_buf();
+                    hash.push(relative_path);
+                }
             }
+
+            Ok(())
         }
 
-        Ok(())
+        let mut hash = vec![];
+        read_dir_recursively(&self.path, &self.path, &mut hash)?;
+        Ok(hash)
     }
 }
 

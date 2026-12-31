@@ -1,0 +1,8 @@
+[package]
+name = "rit-refs"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+rit-database = { workspace = true }
+rit-common = { workspace = true }

@@ -1,4 +1,3 @@
-use crate::prelude::*;
 use crate::repository::HEAD;
 use std::{error, fs, io, path};
 

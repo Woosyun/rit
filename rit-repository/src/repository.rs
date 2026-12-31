@@ -1,32 +1,6 @@
-//! This module is responsible for
-//! Load database/refs/index
-//! and representing file/directory name for them.
+use super::Repository;
+use std::{io, path};
 
-pub mod database;
-use database::*;
-
-// pub mod references;
-// use references::*;
-
-pub mod workspace;
-use workspace::*;
-
-pub const REPOSITORY: &str = ".git";
-pub const DATABASE: &str = "objects";
-pub const REFS: &str = "refs";
-pub const HEADS: &str = "heads";
-pub const INDEX: &str = "index";
-pub const HEAD: &str = "HEAD";
-
-use crate::prelude::*;
-use std::io::Read;
-use std::{fs, io, path};
-
-pub struct Repository {
-    pub path: path::PathBuf,
-    pub workspace: Workspace,
-    pub database: Database,
-}
 impl Repository {
     pub fn build<P: AsRef<path::Path>>(workdir: P) -> io::Result<Self> {
         let workdir = workdir.as_ref().canonicalize()?;
@@ -87,16 +61,5 @@ impl Repository {
         let path = self.path.join(dest_relative_path);
         let ref_str = reference.to_string();
         fs::write(path, ref_str)
-    }
-}
-
-fn validate_reference(path: &str) -> io::Result<&str> {
-    if path == path.trim() {
-        Ok(path)
-    } else {
-        Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "Invalid string to be reference",
-        ))
     }
 }

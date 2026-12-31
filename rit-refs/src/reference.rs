@@ -3,16 +3,21 @@
 // Why not just let commands
 // handle enum of local/remote branch, oid?
 
-use crate::prelude::*;
+use super::*;
+use rit_common::RelativePath;
 use std::fmt;
 
-pub const SYM_REF_PREFIX: &str = "ref: ";
+// fn validate_reference(path: &str) -> io::Result<&str> {
+//     if path == path.trim() {
+//         Ok(path)
+//     } else {
+//         Err(io::Error::new(
+//             io::ErrorKind::InvalidData,
+//             "Invalid string to be reference",
+//         ))
+//     }
+// }
 
-pub enum Reference {
-    Oid(ObjectId),
-    Sym(RelativePath),
-    // LocalBranch(String)
-}
 impl Reference {
     pub fn is_oid(&self) -> bool {
         matches!(self, Self::Oid(_))

@@ -1,10 +1,25 @@
-use crate::prelude::*;
+use super::*;
+use flate2::Compression;
+use flate2::write::ZlibEncoder;
+use rit_lock::LockFile;
+use sha1::{Digest, Sha1};
 use std::io::Write;
 use std::{fs, io, path};
 
-pub struct Database {
-    path: path::PathBuf,
+pub fn hash<U: AsRef<[u8]>>(obj: U) -> ObjectId {
+    let mut oid = [0u8; 20];
+    let hash = Sha1::digest(obj);
+    oid.copy_from_slice(hash.as_slice());
+    ObjectId::new(oid)
 }
+
+pub fn compress(before: &[u8]) -> io::Result<Vec<u8>> {
+    let mut e = ZlibEncoder::new(Vec::new(), Compression::default());
+    e.write_all(before)?;
+    let compressed = e.finish()?;
+    Ok(compressed)
+}
+
 impl Database {
     pub fn new(path: path::PathBuf) -> Self {
         Self { path }
