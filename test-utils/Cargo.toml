@@ -1,0 +1,9 @@
+[package]
+name = "test-utils"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+flate2 = { workspace = true }
+sha1 = { workspace = true }
+tempdir = { workspace = true }

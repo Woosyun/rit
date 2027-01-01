@@ -4,4 +4,5 @@ version.workspace = true
 edition.workspace = true
 
 [dev-dependencies]
-tempdir = "0.3.7"
+tempdir = { workspace = true }
+test-utils = { workspace = true }

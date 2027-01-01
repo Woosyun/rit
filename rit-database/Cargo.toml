@@ -5,5 +5,8 @@ edition.workspace = true
 
 [dependencies]
 rit-lock = { workspace = true }
-flate2 = { version = "1.2.0", features = ["zlib-rs"] }
-sha1 = "0.11.0"
+flate2 = { workspace = true }
+sha1 = { workspace = true }
+
+[dev-dependencies]
+test-utils = { workspace = true }

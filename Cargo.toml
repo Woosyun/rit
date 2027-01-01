@@ -6,7 +6,10 @@ members = [
   "rit-database",
   "rit-index",
   "rit-workspace",
-  "rit-commands", "rit-common",
+  "rit-commands",
+  "rit-common",
+  "test-utils",
+  ## "myers-diff",
 ]
 
 [workspace.package]
@@ -17,3 +20,7 @@ edition = "2024"
 rit-lock = { path = "rit-lock" }
 rit-database = { path = "rit-database" }
 rit-common = { path = "rit-common" }
+test-utils = { path = "test-utils" }
+tempdir = "0.3.7"
+flate2 = { version = "1.2.0", features = ["zlib-rs"] }
+sha1 = "0.11.0"

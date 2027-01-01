@@ -180,6 +180,7 @@ dependencies = [
  "flate2",
  "rit-lock",
  "sha1",
+ "test-utils",
 ]
 
 [[package]]
@@ -189,6 +190,9 @@ version = "0.1.0"
 [[package]]
 name = "rit-lock"
 version = "0.1.0"
+dependencies = [
+ "test-utils",
+]
 
 [[package]]
 name = "rit-refs"
@@ -196,6 +200,7 @@ version = "0.1.0"
 dependencies = [
  "rit-common",
  "rit-database",
+ "test-utils",
 ]
 
 [[package]]
@@ -203,6 +208,7 @@ name = "rit-workspace"
 version = "0.1.0"
 dependencies = [
  "tempdir",
+ "test-utils",
 ]
 
 [[package]]
@@ -240,6 +246,15 @@ checksum = "15f2b5fb00ccdf689e0149d1b1b3c03fead81c2b37735d812fa8bddbbf41b6d8"
 dependencies = [
  "rand",
  "remove_dir_all",
+]
+
+[[package]]
+name = "test-utils"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "sha1",
+ "tempdir",
 ]
 
 [[package]]

@@ -1,0 +1,6 @@
+[package]
+name = "myers-diff"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
